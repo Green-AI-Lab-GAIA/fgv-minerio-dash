@@ -66,6 +66,7 @@
     sgb: Object.fromEntries(SGB_ALL.map(d => [d.k, false])), geoqCl: new Set(), ocIm: new Set(), folEsc: new Set(),
     tesPr: new Set([0, 1, 3, 4]),                            // thesis location precision: município, região, resumo, PDF (estado off)
     tesIns: new Set(),                                       // thesis institutions (empty = any)
+    tesCf: new Set([0, 1, 2]),                               // location confidence: alta, média, baixa
     vmin: null, vmax: null,                                  // show only areas whose value is within [vmin, vmax]
     scale: {hex: {lo: null, hi: null}, mun: {lo: null, hi: null}},  // manual colour-scale ends (null = data extremes)
   };
@@ -166,6 +167,13 @@
     $('chipsTesPr').innerHTML = '';
     ['pdf', 'municipio', 'regiao', 'resumo', 'estado'].map(t => o.p_l.indexOf(t)).filter(i => i >= 0).forEach(i => chip($('chipsTesPr'), nome[o.p_l[i]], S.tesPr.has(i), () => toggle(S.tesPr, i))
       .insertAdjacentHTML('beforeend', ` <span class="n">${fmt(n[i].size)}</span>`));
+    // confidence chips: count theses by the confidence of their points (a thesis with several points counts once per level)
+    const nc = o.cf_l.map(() => new Set());
+    o.cf.forEach((c, i) => nc[c].add(o.d[i]));
+    const dot = ['#2E7D4F', '#C99A2E', '#B5523B'];
+    $('chipsTesCf').innerHTML = '';
+    o.cf_l.forEach((t, i) => chip($('chipsTesCf'), t, S.tesCf.has(i), () => toggle(S.tesCf, i), `<span class="dot" style="background:${dot[i]}"></span>`)
+      .insertAdjacentHTML('beforeend', ` <span class="n">${fmt(nc[i].size)}</span>`));
     buildTesInsChips();
   }
   // institution chips: the 15 with most placed theses, the rest behind "+ outras"
@@ -318,6 +326,7 @@
       if (k === 'folesc' && SGB?.camadas.folhas) { S.folEsc = new Set(SGB.camadas.folhas.map(a => a.esc)); setChips('chipsFolhas', true); }
       if (k === 'ocim' && SGB?.camadas.ocorr) { S.ocIm = new Set(SGB.camadas.ocorr.im_l.map((_, i) => i)); setChips('chipsOcorr', true); }
       if (k === 'tespr') { S.tesPr = new Set([0, 1, 3, 4]); if (SGB?.camadas.teses) buildTesChips(); }
+      if (k === 'tescf') { S.tesCf = new Set([0, 1, 2]); if (SGB?.camadas.teses) buildTesChips(); }
       if (k === 'tesins') { S.tesIns.clear(); if (SGB?.camadas.teses) buildTesInsChips(); }
       update();
     });
@@ -489,7 +498,7 @@
         for (let i = 0; i < o.n; i++) if (!q || o.pj_h[o.pj[i]].includes(q)) idx.push(i);
       } else if (d.k === 'teses') {
         // the commodity filter matches the commodity name in the title/subjects
-        for (let i = 0; i < o.n; i++) if (S.tesPr.has(o.p[i]) && (!S.tesIns.size || S.tesIns.has(o.T.ins[o.d[i]])) && (!q || o.h[i].includes(q)) && (!comm || [...comm].some(c => o.h[i].includes(c)))) idx.push(i);
+        for (let i = 0; i < o.n; i++) if (S.tesPr.has(o.p[i]) && S.tesCf.has(o.cf[i]) && (!S.tesIns.size || S.tesIns.has(o.T.ins[o.d[i]])) && (!q || o.h[i].includes(q)) && (!comm || [...comm].some(c => o.h[i].includes(c)))) idx.push(i);
       } else if (o.h) {
         for (let i = 0; i < o.n; i++) if (!q || o.h[i].includes(q)) idx.push(i);
       } else if (!q) {
@@ -830,7 +839,7 @@
     if (k === 'mt') return `<b>Estação ${esc(o.s[i])}</b> — ${esc(o.pj_l[o.pj[i]])}<br>${esc(o.d[i])} · ${esc(o.ins[i])}<br>${where}`;
     if (k === 'pocos') return `<b>${esc(o.nm[i] || o.pid[i])}</b> — ${esc(o.nat_l[o.nat[i]])}<br>${o.pr[i] != null ? `${o.pr[i]} m · ` : ''}${esc(o.aq[i] || 'aquífero não informado')} · ${esc(o.mun[i])}/${o.uf[i]}<br>${where} · ${o.src_l[o.src[i]]}`;
     if (k === 'fontes') return `<b>${esc(o.nm[i])}/${o.uf[i]}</b><br>${fmt(o.q[i])} fontes hidrominerais<br>${where}`;
-    if (k === 'teses') { const T = o.T, t = o.d[i]; return `<b>${esc(T.t[t])}</b><br>${o.tp_l[T.tp[t]]} · ${esc(T.a[t])} · ${esc(insNome(T.ins[t]))}<br><span class="muted">BDTD · local: ${esc(o.lg_l[o.lg[i]])} (${tesPrec(o, i)})</span>`; }
+    if (k === 'teses') { const T = o.T, t = o.d[i]; return `<b>${esc(T.t[t])}</b><br>${o.tp_l[T.tp[t]]} · ${esc(T.a[t])} · ${esc(insNome(T.ins[t]))}<br><span class="muted">BDTD · local: ${esc(o.lg_l[o.lg[i]])} (${tesPrec(o, i)})<br>confiança ${o.cf_l[o.cf[i]]}: ${esc(o.mt_l[o.mt[i]])}</span>`; }
     return '';
   }
   const tesPrec = (o, i) => ({pdf: 'coordenada no PDF', municipio: 'município', regiao: 'distrito/região', resumo: 'citado só no resumo', estado: 'só o estado'})[o.p_l[o.p[i]]];
@@ -999,12 +1008,13 @@
         body = '<ul>' + idx.map(i => `<li><b>${esc(o.nm[i])}/${o.uf[i]}</b> — ${fmt(o.q[i])} fontes hidrominerais cadastradas</li>`).join('') + '</ul>';
       } else if (d.k === 'teses') {
         // one line per thesis (a thesis can have several points in the cell), newest first
-        const T = o.T, lugares = new Map();
-        idx.forEach(i => { const t = o.d[i]; if (!lugares.has(t)) lugares.set(t, new Set()); lugares.get(t).add(o.lg_l[o.lg[i]]); });
+        const T = o.T, lugares = new Map(), conf = new Map();
+        idx.forEach(i => { const t = o.d[i]; if (!lugares.has(t)) lugares.set(t, new Set()); lugares.get(t).add(o.lg_l[o.lg[i]]);
+          if (!conf.has(t) || o.cf[i] < o.cf[conf.get(t)]) conf.set(t, i); });
         const ts = [...lugares.keys()].sort((a, b) => (T.a[b] || '').localeCompare(T.a[a] || ''));
         const lnk = t => `<a href="https://bdtd.ibict.br/vufind/Record/${encodeURIComponent(T.id[t])}" target="_blank" rel="noopener">BDTD</a>${T.pdf[t] ? ` · <a href="${esc(T.pdf[t])}" target="_blank" rel="noopener">PDF</a>` : ''}`;
         body = `<p class="sub-note">${fmt(ts.length)} trabalhos · ${fmt(ts.filter(t => T.tp[t] === 1).length)} teses de doutorado · ${fmt(ts.filter(t => T.tm[t]).length)} sobre recursos minerais e mineração</p><ul>`
-          + ts.slice(0, MAXL).map(t => `<li><b>${esc(T.t[t])}</b> <span class="muted">— ${o.tp_l[T.tp[t]]} · ${esc(T.a[t])} · ${esc(insNome(T.ins[t]))} · ${esc([...lugares.get(t)].join(', '))}</span><br>${lnk(t)}</li>`).join('')
+          + ts.slice(0, MAXL).map(t => `<li><b>${esc(T.t[t])}</b> <span class="muted">— ${o.tp_l[T.tp[t]]} · ${esc(T.a[t])} · ${esc(insNome(T.ins[t]))} · ${esc([...lugares.get(t)].join(', '))}</span><br><span class="cf cf${o.cf[conf.get(t)]}" title="${esc(o.mt_l[o.mt[conf.get(t)]])}">confiança ${o.cf_l[o.cf[conf.get(t)]]}</span> · ${lnk(t)}</li>`).join('')
           + more(ts.length, MAXL) + '</ul>';
       } else if (d.k === 'mt') {
         body = '<ul>' + countBy(idx, i => o.pj[i]).map(([pj, n]) => {

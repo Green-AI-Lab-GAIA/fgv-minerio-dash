@@ -51,6 +51,12 @@ Theses and dissertations on geology and mining from the BDTD (`python -m scraper
   state-only points are off by default so they don't pile up at state centres.
 - Town names are only accepted when the state matches (or the name exists in one state only), and are skipped after
   words such as Formação, Grupo, Bacia, Faixa ("Grupo Macaúbas" is a rock unit, not the town).
+- Location confidence (alta / média / baixa, own filter under the layer): each point is checked against the places and
+  states named in the title, subjects and abstract. A PDF coordinate within 100 km of a named place is alta; one that
+  falls outside every named state and far from every confirmed place is baixa (it stays on the map, flagged). Towns
+  confirmed by their state or curated districts are alta, towns matched by name only are média, abstract-only places
+  are média with a state and baixa without, state centres are baixa. Each point keeps the reason (shown on hover and
+  in the list). Rules in `confianca()` in `preparar_bdtd.py`.
 - Duplicate deposits of the same work (same title and first author) are merged.
 - Free-text search and the commodity filter match the title and subjects. Clicking lists the theses with links to
   the BDTD record and the PDF.

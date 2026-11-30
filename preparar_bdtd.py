@@ -90,7 +90,11 @@ COMUNS = {'granito', 'turmalina', 'ferros', 'cristais', 'areia', 'prata', 'ouro'
           'espirito santo', 'sao paulo', 'rio de janeiro', 'amazonas', 'tocantins', 'acre', 'sergipe', 'roraima',
           'pacaraima', 'ipiranga', 'colorado', 'guarani', 'pantanal', 'bocaiuva', 'carandai', 'ladario', 'mirante',
           'mangaratiba', 'arraial', 'lima', 'oliveira', 'moeda', 'jardim', 'cristalina', 'castelo', 'medicina',
-          'estreito', 'brasileira', 'fundao', 'alegre', 'socorro', 'correntes', 'riachao', 'cajueiro', 'macacos'}
+          'estreito', 'brasileira', 'fundao', 'alegre', 'socorro', 'correntes', 'riachao', 'cajueiro', 'macacos',
+          # found by the confidence check (towns that kept landing outside the state the text names)
+          'modelo', 'saude', 'colombia', 'aluminio', 'mata', 'oleo', 'equador', 'congo', 'monte carlo', 'americana',
+          'franca', 'barra', 'florestal', 'corrente', 'delta', 'montanha', 'regeneracao', 'fronteira', 'santos',
+          'pelotas', 'parnaiba', 'itarare', 'bambui', 'rio doce', 'sao francisco', 'ribeira'}
 CONECT = {'de', 'do', 'da', 'dos', 'das', 'e', "d'"}
 
 
@@ -165,14 +169,24 @@ class Locator:
         """States named in the text and the accent-free text without those names (so "Rio Grande do Sul" is not
         read as the town of Rio Grande)."""
         found, rest = [], plain(text)
+
+        def estado_mesmo(src, m):
+            # "Bacia do Paraná", "Rio Amazonas", "Faixa Paraguai": a basin/river/belt, not the state
+            before = [w for w in re.findall(r"[\w-]+", plain(src[max(0, m.start() - 40):m.start()]).lower())
+                      if w not in CONECT]
+            return not (before and before[-1] in PREFIXOS)
         for uf, r in self.re_estado:
             if uf == 'PA':
-                if r.search(text):
-                    found.append(uf)
+                ms = list(r.finditer(text))
+                if ms:
+                    if any(estado_mesmo(text, m) for m in ms):
+                        found.append(uf)
                     rest = re.sub(r'\bPara\b', ' ', rest)
-            elif r.search(rest):
+            elif any(estado_mesmo(rest, m) for m in r.finditer(rest)):
                 found.append(uf)
                 rest = r.sub(' ', rest)
+            else:
+                rest = r.sub(' ', rest)   # still not a town name ("Bacia do Paraná" is not Paraná/RN)
         for m in self.re_sigla.finditer(text):
             if m.group(1) not in found:
                 found.append(m.group(1))
@@ -206,17 +220,24 @@ class Locator:
                     places.append(('municipio', nm, uf, x, y))
         return places, ufs
 
-    def locate(self, rec):
+    def evidencia(self, rec):
+        """Places and states named in title/subjects/coverage (pt, ut) and in the abstract (pr, ur). The abstract's
+        towns also accept the states of the title."""
         text = ' ; '.join(x for x in (rec.get('titulo'), rec.get('assuntos'), rec.get('cobertura')) if x)
-        places, ufs = self._fine(text)
-        if places:
-            return places[:4]
-        # nothing in title/subjects: the abstract, with the states of the title also accepted for its towns
+        pt, ut = self._fine(text)
         res = limpa_resumo(rec.get('resumo') or '')
-        rplaces, rufs = self._fine(res, ufs) if res else ([], [])
-        if rplaces:
-            return [('resumo',) + p[1:] for p in rplaces[:3]]
-        return [('estado', UF_NOME[uf], uf) + self.estado_xy[uf] for uf in (ufs or rufs)[:2] if uf in self.estado_xy]
+        pr, ur = self._fine(res, ut) if res else ([], [])
+        return dict(pt=pt, ut=ut, pr=pr, ur=ur)
+
+    def locate(self, rec, ev=None):
+        ev = ev or self.evidencia(rec)
+        if ev['pt']:
+            return ev['pt'][:4]
+        # nothing in title/subjects: the abstract
+        if ev['pr']:
+            return [('resumo',) + p[1:] for p in ev['pr'][:3]]
+        return [('estado', UF_NOME[uf], uf) + self.estado_xy[uf] for uf in (ev['ut'] or ev['ur'])[:2]
+                if uf in self.estado_xy]
 
 
 # boilerplate in the BDTD "description" field: thesis notes, advisors, university names and cities
@@ -287,6 +308,77 @@ def coord_pdf(c, places):
     return (round(lon, 4), round(lat, 4), len(pts)) if esp < 50 else None
 
 
+CONF = ['alta', 'média', 'baixa']
+RAIO_OK = 100      # km: a text coordinate this close to a place named in title/abstract agrees with it
+BORDA = 50         # km: a point this close to a state's municipalities counts as inside it (border tolerance)
+
+
+class Estados:
+    """States around a point: the UFs of the municipality centroids within BORDA km (plus the nearest one)."""
+    def __init__(self, muns):
+        self.cel = collections.defaultdict(list)
+        for _, uf, x, y, _a in muns:
+            self.cel[(math.floor(x), math.floor(y))].append((x, y, uf))
+
+    def __call__(self, lon, lat):
+        near = [(hav(lon, lat, x, y), uf) for i in (-1, 0, 1) for j in (-1, 0, 1)
+                for x, y, uf in self.cel.get((math.floor(lon) + i, math.floor(lat) + j), ())]
+        if not near:
+            return set()
+        return {uf for d, uf in near if d <= BORDA} | {min(near)[1]}
+
+
+def confianca(pl, ev, n_pdf, estados_em):
+    """Confidence of each point of a thesis: [(0 alta | 1 média | 2 baixa, reason)], one per point of pl.
+
+    It crosses where the point is with what the title/subjects and the abstract say:
+      - a town only counts as evidence when its state is also named, or it is a curated district (regiao); a town
+        matched by its name alone ("Saúde", "Americana") may be a common word and is weak evidence;
+      - pdf: alta when the coordinate is within RAIO_OK km of a place named in the text, or inside the state named
+        when no finer place is named (and at least 3 coordinates agree); baixa when it falls outside every state and
+        far from every confirmed place the text names (the "Serra do Cipó, MG" thesis that lands in Paraná); média
+        when there is nothing to check it against, or only weak evidence, or the state matches but the place is far;
+      - municipio/regiao (title/subjects): alta when confirmed (state named, district, or the abstract names the
+        same place/state), baixa when the text names other states only, média otherwise;
+      - resumo: média when confirmed by a named state or a district, baixa otherwise;
+      - estado: baixa (one point at the centre of the state)."""
+    ufs = set(ev['ut']) | set(ev['ur'])
+    named = ev['pt'] + ev['pr']
+    forte = [p for p in named if p[0] == 'regiao' or p[2] in ufs]
+    regs = {p[1] for p in named if p[0] == 'regiao'}
+    prec = pl[0][0]
+    if prec == 'pdf':
+        x, y = pl[0][3], pl[0][4]
+        d = min((hav(x, y, p[3], p[4]) for p in named), default=None)
+        if d is not None and d <= RAIO_OK:
+            return [(0, 'coordenada do texto bate com o lugar citado')]
+        if not ufs and not forte:
+            return [(1, 'lugar citado só pelo nome, longe da coordenada' if named else
+                     'título e resumo não citam lugar para conferir')]
+        aqui = estados_em(x, y)
+        if aqui & (ufs | {p[2] for p in forte}):
+            if forte:
+                return [(1, 'no estado citado, mas longe do lugar citado')]
+            return [(0, 'no estado citado no texto')] if n_pdf >= 3 else [(1, 'no estado citado, coordenada única')]
+        return [(2, 'fora do estado e longe do lugar citados no título/resumo')]
+    out = []
+    for p in pl:
+        kind, nome, uf = p[0], p[1], p[2]
+        if kind == 'estado':
+            out.append((2, 'só o estado'))
+            continue
+        ok = kind == 'regiao' or nome in regs or uf in ufs or (kind != 'resumo' and any(q[1] == nome for q in ev['pr']))
+        if kind == 'resumo':
+            out.append((1, 'citado no resumo, estado confirmado') if ok else (2, 'citado só no resumo, sem estado'))
+        elif ok:
+            out.append((0, 'distrito mineral citado' if kind == 'regiao' else 'município e estado citados'))
+        elif ufs:
+            out.append((2, 'o texto cita outro estado'))
+        else:
+            out.append((1, 'município citado só pelo nome'))
+    return out
+
+
 def main():
     ap = argparse.ArgumentParser(description=__doc__.split('\n')[0])
     ap.add_argument('--dados', default=os.environ.get('SGB_DATA') or os.path.join(os.path.dirname(HERE), 'data'),
@@ -333,19 +425,23 @@ def main():
 
     PREC = ['municipio', 'regiao', 'estado', 'resumo', 'pdf']
     TIPO = ['dissertacao', 'tese']
-    o = dict(x=[], y=[], d=[], p=[], lg=[])              # points: lon, lat, thesis index, precision, place name
+    o = dict(x=[], y=[], d=[], p=[], lg=[], cf=[], mt=[])  # points: lon, lat, thesis, precision, place, confidence, reason
     T = dict(t=[], a=[], ins=[], tp=[], tm=[], id=[], pdf=[], pr=[], h=[])  # theses
     lugares = []
     lix = {}
     n_pdf_novas = 0
+    estados_em = Estados(muns)
+    motivos = []
     for r in recs:
-        pl = loc.locate(r)
+        ev = loc.evidencia(r)
+        pl = loc.locate(r, ev)
         cp = coord_pdf(coords[r['id']], pl) if r['id'] in coords else None
         if cp:
             n_pdf_novas += not pl
             pl = [('pdf', perto(cp[0], cp[1]), '', cp[0], cp[1])]
         if not pl:
             continue
+        cf = confianca(pl, ev, cp[2] if cp else 0, estados_em)
         di = len(T['t'])
         T['t'].append(r['titulo'][:300]); T['a'].append(r['ano'][:4]); T['ins'].append(r['instituicao'])
         T['tp'].append(TIPO.index(r['tipo']) if r['tipo'] in TIPO else 0)
@@ -353,12 +449,15 @@ def main():
         T['pdf'].append((r.get('pdfs') or '').split('; ')[0])
         T['pr'].append((r.get('programa') or '')[:120])
         T['h'].append(' '.join((r['titulo'], r.get('assuntos') or '', r['instituicao'])).lower()[:600])
-        for prec, nome, uf, x, y in pl:
+        for (prec, nome, uf, x, y), (nivel, motivo) in zip(pl, cf):
+            if motivo not in motivos:
+                motivos.append(motivo)
+            o['cf'].append(nivel); o['mt'].append(motivos.index(motivo))
             lab = f'{nome}/{uf}' if prec not in ('estado', 'pdf') else nome
             if lab not in lix:
                 lix[lab] = len(lugares); lugares.append(lab)
             o['x'].append(x); o['y'].append(y); o['d'].append(di); o['p'].append(PREC.index(prec)); o['lg'].append(lix[lab])
-    o.update(T=T, p_l=PREC, tp_l=['dissertação', 'tese'], lg_l=lugares)
+    o.update(T=T, p_l=PREC, tp_l=['dissertação', 'tese'], lg_l=lugares, cf_l=CONF, mt_l=motivos)
     with open(os.path.join(OUT, 'bdtd.json'), 'w', encoding='utf-8') as fh:
         json.dump(o, fh, ensure_ascii=False, separators=(',', ':'))
     # layer size for the layer list (the file itself only loads when the layer is turned on)
@@ -367,10 +466,15 @@ def main():
         sgb = json.load(open(sgb_path, encoding='utf-8'))
         sgb.setdefault('n', {})['teses'] = len(o['x'])
         sgb['bdtd'] = dict(gerado=datetime.date.today().isoformat(), teses=len(T['t']), total=len(recs),
-                           pdf=sum(1 for p in o['p'] if PREC[p] == 'pdf'), textos=len(coords))
+                           pdf=sum(1 for p in o['p'] if PREC[p] == 'pdf'), textos=len(coords),
+                           confianca={CONF[k]: n for k, n in sorted(collections.Counter(o['cf']).items())})
         with open(sgb_path, 'w', encoding='utf-8') as fh:
             json.dump(sgb, fh, ensure_ascii=False, separators=(',', ':'))
     c = collections.Counter(PREC[p] for p in o['p'])
+    cfc = collections.Counter((PREC[p], CONF[f]) for p, f in zip(o['p'], o['cf']))
+    mtc = collections.Counter((CONF[f], motivos[m]) for f, m in zip(o['cf'], o['mt']))
+    print('confiança por precisão:', {f'{a}/{b}': n for (a, b), n in sorted(cfc.items())})
+    print('motivos:', {f'{a}: {b}': n for (a, b), n in sorted(mtc.items())})
     print(json.dumps(dict(teses=len(recs), duplicadas_removidas=n_dup, localizadas=len(T['t']), pontos=len(o['x']), por_precisao=c,
                           textos_lidos=len(coords), so_pela_coordenada=n_pdf_novas,
                           kb=os.path.getsize(os.path.join(OUT, 'bdtd.json')) // 1024), ensure_ascii=False))
