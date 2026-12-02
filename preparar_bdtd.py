@@ -21,7 +21,8 @@ A thesis gets up to 4 points (municipalities and districts); state points are a 
 The same work deposited twice (same title and first author) is kept once.
 
 Reads <repo>/data/bdtd/bdtd_minerio.jsonl (override with --dados or SGB_DATA) and writes data/bdtd.json, loaded by
-the page when the layer is turned on; the layer size goes into data/sgb.json (n.teses) so the layer list can show it.
+the page when the layer is turned on, and data/bdtd_validacao.csv, the location validation register (one row per point,
+with confidence and reason; linked from the layer card); the layer size goes into data/sgb.json (n.teses) so the layer list can show it.
 Needs only the Python standard library. Run: ./run.sh --preparar-bdtd   (or python3 preparar_bdtd.py --dados DIR)
 """
 import argparse, collections, datetime, json, math, os, re, statistics, sys, unicodedata
@@ -379,6 +380,24 @@ def confianca(pl, ev, n_pdf, estados_em):
     return out
 
 
+def escreve_validacao(o, path):
+    """Validation register: one row per point placed on the map, with the place, how it was found and the result of
+    checking it against the places and states named in the title, subjects and abstract (confidence and reason).
+    Rows with confidence "baixa" are the ones to review: correct, qualify or drop."""
+    import csv
+    T = o['T']
+    with open(path, 'w', encoding='utf-8-sig', newline='') as fh:
+        w = csv.writer(fh)
+        w.writerow(['bdtd_id', 'link_bdtd', 'titulo', 'tipo', 'ano', 'instituicao', 'local', 'lon', 'lat',
+                    'como_foi_localizado', 'confianca', 'motivo_da_confianca'])
+        rows = sorted(range(len(o['x'])), key=lambda i: (o['cf'][i], T['id'][o['d'][i]]), reverse=True)
+        for i in rows:
+            t = o['d'][i]
+            w.writerow([T['id'][t], 'https://bdtd.ibict.br/vufind/Record/' + T['id'][t], T['t'][t], o['tp_l'][T['tp'][t]],
+                        T['a'][t], T['ins'][t], o['lg_l'][o['lg'][i]], o['x'][i], o['y'][i], o['p_l'][o['p'][i]],
+                        o['cf_l'][o['cf'][i]], o['mt_l'][o['mt'][i]]])
+
+
 def main():
     ap = argparse.ArgumentParser(description=__doc__.split('\n')[0])
     ap.add_argument('--dados', default=os.environ.get('SGB_DATA') or os.path.join(os.path.dirname(HERE), 'data'),
@@ -460,6 +479,7 @@ def main():
     o.update(T=T, p_l=PREC, tp_l=['dissertação', 'tese'], lg_l=lugares, cf_l=CONF, mt_l=motivos)
     with open(os.path.join(OUT, 'bdtd.json'), 'w', encoding='utf-8') as fh:
         json.dump(o, fh, ensure_ascii=False, separators=(',', ':'))
+    escreve_validacao(o, os.path.join(OUT, 'bdtd_validacao.csv'))
     # layer size for the layer list (the file itself only loads when the layer is turned on)
     sgb_path = os.path.join(OUT, 'sgb.json')
     if os.path.exists(sgb_path):

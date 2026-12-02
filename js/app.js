@@ -52,11 +52,209 @@
     'Carbonatos-Metacarbonatos': '#6C8FC7', 'Metassedimentos-Metavulcânicas': '#9C7FB0', 'Vulcânicas': '#C0605A', 'Cristalino': '#C9A27E'};
   const SGB_COV = [
     {k: 'geol', nome: 'Geologia do Brasil 1:2,5M', sub: 'unidades litoestratigráficas, cor pela era (GeoSGB) · 7 MB', cor: '#F74370', lazy: 'sgb_geologia', pal: ERA_COR, catNome: 'era'},
-    {k: 'hidro', nome: 'Domínios hidrogeológicos', sub: 'cor pelo domínio (GeoSGB) · 9 MB', cor: '#5DA9D6', lazy: 'sgb_hidro', pal: HIDRO_COR, catNome: 'domínio'},
+    {k: 'hidro', nome: 'Domínios hidrogeológicos', sub: 'cor pelo domínio (GeoSGB) · 12 MB', cor: '#5DA9D6', lazy: 'sgb_hidro', pal: HIDRO_COR, catNome: 'domínio'},
   ];
   SGB_COV.forEach(d => { d.cov = true; });
   const SGB_POLY = SGB_COV.concat(SGB_AREA);  // drawing order: background maps first
   const SGB_ALL = SGB_PT.concat(SGB_POLY), SGB_DEF = Object.fromEntries(SGB_ALL.map(d => [d.k, d]));
+
+  // ---------- "Sobre a plataforma" and per-layer methodology cards ----------
+  // channel for questions and for reporting inconsistencies (shown in the "Sobre" dialog)
+  const CONTATO = {url: 'https://github.com/Green-AI-Lab-GAIA/fgv-minerio-dash/issues', txt: 'abra uma issue no repositório público da plataforma'};
+  const SOBRE_KEY = 'subsolo-sobre-ciente-v1';
+  const LINK = {
+    sedar: '<a href="https://www.sedarplus.ca" target="_blank" rel="noopener">SEDAR+</a>',
+    geosgb: '<a href="https://geosgb.sgb.gov.br" target="_blank" rel="noopener">GeoSGB</a>',
+    p3m: '<a href="https://p3mgeo.sgb.gov.br" target="_blank" rel="noopener">P3MGeo</a>',
+    pdac: '<a href="https://sgb.gov.br/pdac" target="_blank" rel="noopener">vitrine PDAC do SGB</a>',
+    rigeo: '<a href="https://rigeo.sgb.gov.br" target="_blank" rel="noopener">RIGeo</a>',
+    bdtd: '<a href="https://bdtd.ibict.br" target="_blank" rel="noopener">BDTD/IBICT</a>',
+    nota: '<a href="conhecimento_subsolo.pdf" target="_blank" rel="noopener">nota sobre a ferramenta (PDF)</a>',
+  };
+  const SGB_RESP = 'Serviço Geológico do Brasil (SGB/CPRM).';
+  const SGB_PTS = 'Coordenadas em graus (SIRGAS 2000/WGS 84), como publicadas, arredondadas a 4 casas decimais (~11 m). Sem agregação nem exclusão de registros, fora os sem geometria.';
+  const SGB_POLY_TRAT = 'Polígonos simplificados para a web (Douglas-Peucker, tolerância 0,003° ≈ 300 m); só o contorno externo de cada área (buracos internos não aparecem).';
+  const SGB_ACESSO = () => `baixado dos serviços públicos do SGB em novembro de 2026; arquivos da plataforma gerados em ${SGB?.gerado || '—'}.`;
+  // each card: [field, html]; functions are evaluated when the card opens (dates and counts come from the data)
+  const FICHAS = {
+    pontos: {src: 'SEDAR+', nome: 'Pontos de campo citados nos relatórios NI 43-101', campos: () => [
+      ['Fonte original', `Relatórios técnicos NI 43-101 de projetos minerais no Brasil protocolados no ${LINK.sedar} (sistema de documentos dos reguladores de valores mobiliários do Canadá).`],
+      ['Responsável pelo dado', 'As empresas emissoras e os profissionais qualificados (QP) que assinam cada relatório.'],
+      ['Acesso / atualização', `Relatórios protocolados de ${META.ano_min} a ${META.ano_max}; base extraída em ${META.gerado} (${fmt(META.n_docs)} relatórios).`],
+      ['Seleção e filtros', 'Relatórios de projetos no Brasil (classe A da triagem do projeto). Entram as coordenadas citadas no texto e nas tabelas: furos de sondagem, amostras, trincheiras, depósitos, alvos, vértices de área e centros de projeto. No painel: tipo de ponto, precisão, UF, tipo de informação, commodity, ano e só dados novos.'],
+      ['Tratamentos', 'Relatórios lidos integralmente por modelo de linguagem. Coordenadas (UTM ou graus, em vários data) convertidas para SIRGAS 2000; quando o relatório não informa a zona UTM, ela é inferida pela localização do projeto (marcado como “zona UTM inferida”). Um mesmo ponto citado por vários relatórios vira um só, com todas as citações (relatório e página). Cada ponto é conferido contra a UF do projeto. Relatórios que só repetem pontos já publicados (emendas, refilings) são marcados como repetição.'],
+      ['Escala e precisão', 'A da coordenada publicada no relatório; sem generalização. No heatmap, os pontos são somados em células cujo tamanho muda com o zoom.'],
+      ['Limitações', 'A extração automática pode errar (dígito, zona, datum): confira sempre a página citada no PDF. Só entram projetos de empresas que reportam no Canadá. Projetos muito sondados têm milhares de pontos — use “SEDAR+ diluído” para não deixá-los dominar.'],
+      ['Metodologia', `${LINK.nota}; detalhes em <span class="mono">sedar_ni43101/geo_brasil/README.md</span>.`],
+    ]},
+    processos: {src: 'SEDAR+ · ANM', nome: 'Processos ANM citados nos relatórios', campos: () => [
+      ['Fonte original', 'Número do processo citado nos relatórios NI 43-101 (SEDAR+); polígono do SIGMINE, da Agência Nacional de Mineração (ANM).'],
+      ['Responsável pelo dado', 'Emissores dos relatórios (citação) e ANM (polígono e atributos do processo).'],
+      ['Acesso / atualização', `Base extraída em ${META.gerado} (${fmt(META.n_processos)} processos com polígono).`],
+      ['Seleção e filtros', 'Só processos citados em pelo menos um relatório e encontrados no SIGMINE entre os processos ativos. Os filtros de relatório (ano, commodity, tipo de informação, busca) valem aqui.'],
+      ['Tratamentos', 'Polígono simplificado para a web. No heatmap, o processo entra pelo centroide; nos marcadores, pelo polígono.'],
+      ['Limitações', 'O processo pode ter mudado de titular, fase ou área desde o relatório. Processos citados que hoje estão inativos não aparecem.'],
+      ['Metodologia', LINK.nota],
+    ]},
+    municipios: {src: 'SEDAR+ · IBGE', nome: 'Municípios citados como local do projeto', campos: () => [
+      ['Fonte original', 'Município citado como localização do projeto nos relatórios NI 43-101 (SEDAR+); malha municipal do IBGE (2024).'],
+      ['Responsável pelo dado', 'Emissores dos relatórios (citação) e IBGE (limites municipais).'],
+      ['Acesso / atualização', `Base extraída em ${META.gerado} (${fmt(META.n_municipios)} municípios citados).`],
+      ['Tratamentos', 'Nome do município casado com o código IBGE. Cor = número de relatórios que citam o município (escala separada, em tons quentes).'],
+      ['Escala e precisão', 'Município inteiro: indica que há projeto no município, não onde.'],
+      ['Limitações', 'Municípios grandes ficam muito visíveis mesmo com um único projeto pequeno.'],
+    ]},
+    ocorr: {src: 'SGB', nome: 'Ocorrências minerais', campos: () => [
+      ['Fonte original', `${LINK.geosgb}, camada de ocorrências de recursos minerais (GeoServer <span class="mono">geosgb:ocorrencias_recursos_minerais</span>).`],
+      ['Responsável pelo dado', SGB_RESP], ['Acesso / atualização', SGB_ACESSO()],
+      ['Seleção e filtros', 'Todas as ocorrências com coordenada. No painel: importância (depósito, ocorrência, indício…), commodity e busca por nome, município ou rocha.'],
+      ['Tratamentos', SGB_PTS + ' Nomes das substâncias alinhados ao vocabulário de commodities do SEDAR+, para o mesmo filtro valer nas duas fontes.'],
+      ['Limitações', 'Cadastro acumulado ao longo de décadas: precisão da posição e status econômico variam e podem estar desatualizados.'],
+    ]},
+    recmin: {src: 'SGB', nome: 'Recursos minerais PDAC 2024', campos: () => [
+      ['Fonte original', `${LINK.p3m}, camada <span class="mono">vw_cprm_pdac_rec_min_2024</span> (minas e depósitos com porte, compilados pelo SGB para o PDAC 2024).`],
+      ['Responsável pelo dado', SGB_RESP], ['Acesso / atualização', SGB_ACESSO()],
+      ['Tratamentos', SGB_PTS + ' Símbolos das substâncias (Au, Cu, Fe…) convertidos para os nomes do filtro de commodity.'],
+      ['Limitações', 'Seleção de depósitos relevantes, não um inventário completo.'],
+    ]},
+    geoq: {src: 'SGB', nome: 'Amostras geoquímicas', campos: () => [
+      ['Fonte original', `${LINK.geosgb}, base de geoquímica integrada (ArcGIS <span class="mono">geoquimica/geoquimica_integrada_all</span>); relatórios dos projetos no ${LINK.rigeo}.`],
+      ['Responsável pelo dado', SGB_RESP], ['Acesso / atualização', SGB_ACESSO()],
+      ['Seleção e filtros', 'Todas as amostras com coordenada. No painel: tipo de amostra (sedimento de corrente, solo, rocha, concentrado de bateia…) e busca pelo nome do projeto.'],
+      ['Tratamentos', SGB_PTS + ' Ano de coleta tirado da data de visita (fora de 1950–2030 fica sem ano). Projeto ligado ao relatório no RIGeo pelo link da base.'],
+      ['Limitações', 'Mostra onde há amostra, não os teores: os resultados analíticos ficam no relatório do projeto.'],
+    ]},
+    geocron: {src: 'SGB', nome: 'Geocronologia', campos: () => [
+      ['Fonte original', `${LINK.geosgb}, camada <span class="mono">geosgb:geocronologia</span>.`],
+      ['Responsável pelo dado', SGB_RESP], ['Acesso / atualização', SGB_ACESSO()], ['Tratamentos', SGB_PTS],
+      ['Limitações', 'Mostra a amostra, a rocha e o método; idades e erros devem ser lidos na fonte.'],
+    ]},
+    grav: {src: 'SGB', nome: 'Gravimetria', campos: () => [
+      ['Fonte original', `${LINK.geosgb}, estações gravimétricas terrestres (ArcGIS <span class="mono">geofisica/gravimetria</span>).`],
+      ['Responsável pelo dado', SGB_RESP], ['Acesso / atualização', SGB_ACESSO()],
+      ['Tratamentos', SGB_PTS + ' Anomalia Bouguer arredondada a 0,1 mGal.'],
+      ['Limitações', 'Sem texto para busca; a camada não responde ao filtro de texto quando ele está em uso.'],
+    ]},
+    mt: {src: 'SGB', nome: 'Magnetotelúrico', campos: () => [
+      ['Fonte original', `${LINK.geosgb}, estações magnetotelúricas (ArcGIS <span class="mono">geofisica/magnetotelurico</span>).`],
+      ['Responsável pelo dado', SGB_RESP + ' Instituição executora indicada em cada estação.'], ['Acesso / atualização', SGB_ACESSO()], ['Tratamentos', SGB_PTS],
+    ]},
+    pocos: {src: 'SGB', nome: 'Poços (SIAGAS / RIMAS)', campos: () => [
+      ['Fonte original', `${LINK.geosgb}: SIAGAS (Sistema de Informações de Águas Subterrâneas) e RIMAS (Rede Integrada de Monitoramento das Águas Subterrâneas).`],
+      ['Responsável pelo dado', SGB_RESP + ' No SIAGAS, os cadastros vêm de vários órgãos e perfuradores.'], ['Acesso / atualização', SGB_ACESSO()],
+      ['Seleção e filtros', `SIAGAS só dos estados baixados (${esc(SGB?.camadas.pocos?.siagas_ufs?.join(', ') || '—')}); RIMAS no país inteiro.`],
+      ['Tratamentos', SGB_PTS + ' Poços repetidos (mesmo código) entram uma vez.'],
+      ['Limitações', 'Cobertura do SIAGAS incompleta nesta versão: a falta de poços num estado não quer dizer que não haja poços.'],
+    ]},
+    fontes: {src: 'SGB', nome: 'Fontes hidrominerais', campos: () => [
+      ['Fonte original', `${LINK.geosgb}, camada de fontes hidrominerais (ArcGIS <span class="mono">hidrologia/fontes_hidrominerais</span>).`],
+      ['Responsável pelo dado', SGB_RESP], ['Acesso / atualização', SGB_ACESSO()],
+      ['Escala e precisão', 'Um ponto por município com fontes cadastradas, com o número de fontes — não a posição de cada fonte.'],
+    ]},
+    teses: {src: 'BDTD', nome: 'Teses e dissertações', campos: () => {
+      const B = SGB?.bdtd || {};
+      return [
+        ['Fonte original', `Biblioteca Digital Brasileira de Teses e Dissertações (${LINK.bdtd}), pela API pública; texto completo nos repositórios das instituições.`],
+        ['Responsável pelo dado', 'Os autores e as instituições de cada trabalho (conteúdo); o IBICT (catálogo).'],
+        ['Acesso / atualização', `Coleta em ${B.gerado || '—'}: ${fmt(B.total || 0)} trabalhos coletados, ${fmt(B.teses || 0)} localizados no mapa.`],
+        ['Seleção e filtros', 'Busca por termos de geologia e mineração só no título e nos assuntos (o resumo traria ruído de outras áreas). Ruído conhecido removido (“mineração de dados”, geoestatística agronômica etc.); duplicatas do mesmo trabalho (título e 1º autor) unidas. No painel: precisão, confiança, instituição, busca e commodity (pelo título e assuntos).'],
+        ['Tratamentos', 'A BDTD não traz coordenada. Ordem de evidência: (1) coordenadas escritas no texto da tese, lidas do PDF, quando coerentes entre si; (2) município ou distrito mineral citado no título, assuntos ou cobertura (até 4 lugares); (3) lugar citado só no resumo; (4) centro do estado (desligado por padrão).'],
+        ['Validação da localização', `Cada ponto é cruzado com os lugares e estados citados no título, assuntos e resumo e recebe confiança <b>alta</b>, <b>média</b> ou <b>baixa</b>, com o motivo (visível no mapa e na lista). Pontos que contradizem o título continuam no mapa, marcados como baixa confiança, e podem ser excluídos pelo filtro. Registro completo da validação, por tese: <a href="data/bdtd_validacao.csv" download>bdtd_validacao.csv</a>.`],
+        ['Escala e precisão', 'Variável: de coordenada do texto a centro de município ou de estado. Confiança alta não quer dizer ponto preciso.'],
+        ['Limitações', 'Cerca de 30% dos trabalhos coletados não citam lugar nem trazem coordenada utilizável e ficam fora do mapa. Teses que não usam os termos de busca no título ou nos assuntos não entram.'],
+        ['Metodologia', LINK.nota],
+      ];
+    }},
+    aero: {src: 'SGB', nome: 'Aerolevantamentos', campos: () => [
+      ['Fonte original', `${LINK.geosgb}, levantamentos aerogeofísicos (ArcGIS <span class="mono">geofisica/aerogeofisica</span>).`],
+      ['Responsável pelo dado', SGB_RESP + ' Contratante indicado em cada projeto.'], ['Acesso / atualização', SGB_ACESSO()], ['Tratamentos', SGB_POLY_TRAT],
+      ['Limitações', 'Área do projeto, não das linhas de voo; espaçamento e altura de voo variam entre projetos.'],
+    ]},
+    geoqproj: {src: 'SGB', nome: 'Projetos geoquímicos', campos: () => [
+      ['Fonte original', `${LINK.geosgb}, área dos projetos de geoquímica (ArcGIS <span class="mono">geologia/geoq_externa</span>); relatório no ${LINK.rigeo}.`],
+      ['Responsável pelo dado', SGB_RESP], ['Acesso / atualização', SGB_ACESSO()], ['Tratamentos', SGB_POLY_TRAT],
+    ]},
+    folhas: {src: 'SGB', nome: 'Folhas geológicas', campos: () => [
+      ['Fonte original', `${LINK.pdac} (camadas de mapeamento geológico 1:50.000 a 1:1.000.000), com PDF e SIG das folhas; relatórios no ${LINK.rigeo}.`],
+      ['Responsável pelo dado', SGB_RESP], ['Acesso / atualização', SGB_ACESSO()],
+      ['Tratamentos', 'Folhas 1:50.000: polígono publicado, simplificado (tolerância 0,0005° ≈ 50 m). Folhas 1:100.000, 1:250.000 e 1:1.000.000 não têm geometria na fonte: o retângulo é calculado pelo código da folha no índice de mapeamento sistemático (ex.: SI-22-V-A-I). Folhas sem código válido nem geometria ficam de fora.'],
+      ['Limitações', 'O retângulo é a folha teórica do índice, não necessariamente a área efetivamente mapeada.'],
+    ]},
+    distau: {src: 'SGB', nome: 'Distritos auríferos', campos: () => [
+      ['Fonte original', `${LINK.p3m}, camada <span class="mono">vw_cprm_au_dist_br</span>.`],
+      ['Responsável pelo dado', SGB_RESP], ['Acesso / atualização', SGB_ACESSO()], ['Tratamentos', SGB_POLY_TRAT + ' Só aparece com o filtro de commodity vazio ou com ouro.'],
+    ]},
+    provau: {src: 'SGB', nome: 'Províncias auríferas', campos: () => [
+      ['Fonte original', `${LINK.p3m}, camada <span class="mono">vw_cprm_au_prov_br</span>.`],
+      ['Responsável pelo dado', SGB_RESP], ['Acesso / atualização', SGB_ACESSO()], ['Tratamentos', SGB_POLY_TRAT + ' Só aparece com o filtro de commodity vazio ou com ouro.'],
+    ]},
+    geol: {src: 'SGB', nome: 'Geologia do Brasil 1:2.500.000', campos: () => [
+      ['Fonte original', `${LINK.geosgb}, unidades litoestratigráficas 1:2.500.000 (ArcGIS <span class="mono">geologia/litoestratigrafia_2500000</span>).`],
+      ['Responsável pelo dado', SGB_RESP], ['Acesso / atualização', SGB_ACESSO()],
+      ['Seleção e filtros', 'Todas as unidades. Cor pela era máxima (ERA_MAX); o texto busca nome, sigla e litotipos.'],
+      ['Tratamentos', 'Generalização para a web: simplificação topológica (tolerância 0,007° ≈ 750 m) em que cada borda compartilhada entre duas unidades é simplificada uma vez só e usada pelas duas — assim as unidades continuam encostadas, sem buracos nem sobreposições criados pela simplificação. Coordenadas arredondadas a 0,001° (~110 m). Unidades menores que a tolerância somem e a unidade vizinha cobre o lugar.'],
+      ['Escala e precisão', 'Não use em escala maior que 1:2.500.000. Os contornos exibidos estão até ~1 km dos originais.'],
+      ['Limitações', 'Para análise, use o shapefile original do SGB. Litotipos são cortados em 140 caracteres na janela de detalhe.'],
+    ]},
+    hidro: {src: 'SGB', nome: 'Domínios hidrogeológicos', campos: () => [
+      ['Fonte original', `${LINK.geosgb}, domínios hidrogeológicos 1:2.500.000 (GeoServer <span class="mono">hidrogeologia:dominios_hidrogeologicos_2_5m</span>).`],
+      ['Responsável pelo dado', SGB_RESP], ['Acesso / atualização', SGB_ACESSO()],
+      ['Tratamentos', 'Mesma simplificação topológica da geologia, com tolerância 0,012° (≈ 1,3 km): bordas compartilhadas simplificadas uma vez só, sem buracos nem sobreposições criados pelo processamento. Coordenadas arredondadas a 0,001°. Cor pelo domínio.'],
+      ['Escala e precisão', 'Não use em escala maior que 1:2.500.000.'],
+    ]},
+  };
+  function openFicha(k) {
+    const f = FICHAS[k]; if (!f) return;
+    $('fichaFonte').textContent = `Ficha da camada · ${f.src}`;
+    $('fichaTitulo').textContent = f.nome;
+    $('fichaCampos').innerHTML = f.campos().map(([t, v]) => `<dt>${esc(t)}</dt><dd>${v}</dd>`).join('');
+    $('ficha').showModal();
+  }
+  function infoBtn(k) {
+    const b = document.createElement('button');
+    b.type = 'button'; b.className = 'info-btn'; b.textContent = 'i';
+    b.title = 'ficha da camada: fonte, data, filtros, tratamentos e limitações';
+    b.setAttribute('aria-label', 'ficha da camada');
+    b.onclick = e => { e.preventDefault(); e.stopPropagation(); openFicha(k); };
+    return b;
+  }
+  // first visit: the dialog stays open until "Li e estou ciente"; afterwards it opens from the top bar and closes freely
+  const lsGet = k => { try { return localStorage.getItem(k); } catch (e) { return null; } };
+  const lsSet = (k, v) => { try { localStorage.setItem(k, v); } catch (e) { /* private mode */ } };
+  let sobreObrigatorio = false;
+  function fillSobre() {
+    const B = SGB?.bdtd;
+    const row = (a, b, c) => `<tr><td>${a}</td><td>${b}</td><td>${c}</td></tr>`;
+    $('sobreFontes').innerHTML = [
+      row(`${LINK.sedar} — relatórios NI 43-101`, 'Empresas emissoras e profissionais qualificados que assinam os relatórios', META ? `relatórios de ${META.ano_min}–${META.ano_max}; extração em ${META.gerado}` : 'relatórios de 2002–2026'),
+      row('ANM — SIGMINE', 'Agência Nacional de Mineração', 'polígonos dos processos citados, com a base SEDAR+'),
+      row('IBGE — malha municipal', 'Instituto Brasileiro de Geografia e Estatística', '2024'),
+      row(`SGB/CPRM — ${LINK.geosgb}, ${LINK.p3m}, PDAC, ${LINK.rigeo}`, 'Serviço Geológico do Brasil', `baixado em nov/2026${SGB ? `; arquivos de ${SGB.gerado}` : ''}`),
+      row(`${LINK.bdtd} — teses e dissertações`, 'Autores e instituições de cada trabalho; IBICT (catálogo)', B ? `coleta em ${B.gerado}` : 'nov/2026'),
+    ].join('');
+    $('sobreContato').innerHTML = `<a href="${CONTATO.url}" target="_blank" rel="noopener">${esc(CONTATO.txt)}</a>`;
+  }
+  function openSobre(obrigatorio) {
+    sobreObrigatorio = obrigatorio;
+    fillSobre();
+    $('sobreOk').textContent = obrigatorio ? 'Li e estou ciente' : 'Fechar';
+    $('sobreNota').hidden = !obrigatorio;
+    if (!$('sobre').open) $('sobre').showModal();
+    $('sobre').querySelector('.modal-body').scrollTop = 0;
+  }
+  function setupSobre() {
+    const dlg = $('sobre');
+    // Esc does not skip the first read. Browsers may ignore preventDefault on "cancel" when the page has had no
+    // user interaction yet, so a close without the button reopens the dialog.
+    dlg.addEventListener('cancel', e => { if (sobreObrigatorio) e.preventDefault(); });
+    dlg.addEventListener('close', () => { if (sobreObrigatorio) dlg.showModal(); });
+    $('sobreOk').onclick = () => { lsSet(SOBRE_KEY, new Date().toISOString()); sobreObrigatorio = false; dlg.close(); };
+    $('sobreBtn').onclick = () => openSobre(false);
+    $('sobreLink').onclick = e => { e.preventDefault(); openSobre(false); };
+    $('fichaOk').onclick = () => $('ficha').close();
+    $('ficha').addEventListener('click', e => { if (e.target === $('ficha')) $('ficha').close(); });  // click on the backdrop
+    if (!lsGet(SOBRE_KEY)) openSobre(true);
+  }
 
   let DOCS, PTS, PROC, MUNREF, META, TOPO, SGB = null;
   const S = {
@@ -75,6 +273,8 @@
   let F = null; // current filtered data
   let gCov, gOvl, canvas, W0, H0, zT = d3.zoomIdentity, sgbTree = null, sgbTip = false, drawPending = false;
 
+  setupSobre();
+
   // ---------- load ----------
   // the SGB files are optional: without them the dashboard works as before
   const optional = url => d3.json(url).catch(() => null);
@@ -92,6 +292,7 @@
       buildMap();
       $('loading').remove();
       update();
+      if ($('sobre').open) fillSobre();  // dates and counts of the sources, now that the data is in
     })
     .catch(err => { $('loading').textContent = 'erro ao carregar dados: ' + err; console.error(err); });
 
@@ -214,6 +415,7 @@
         : d.k === 'teses' && SGB.bdtd ? `${d.sub} · ${fmt(SGB.bdtd.teses)} das ${fmt(SGB.bdtd.total)} coletadas no mapa${SGB.bdtd.pdf ? `, ${fmt(SGB.bdtd.pdf)} pela coordenada do PDF` : ''}` : d.sub;
       lab.innerHTML = `<input type="checkbox" data-sgb="${d.k}"><span class="sw${area ? ' area' : ''}" style="background:${d.cor};border-color:${d.cor}"></span>
         <span><b><span class="src ${d.src ? d.src.toLowerCase() : 'sgb'}">${d.src || 'SGB'}</span>${esc(d.nome)}<span class="n">${fmt(nOf(d))}</span></b><small>${esc(sub)}</small></span>`;
+      if (FICHAS[d.k]) lab.appendChild(infoBtn(d.k));
       const inp = lab.querySelector('input'), small = lab.querySelector('small');
       inp.onchange = async () => {
         if (inp.checked && d.lazy && !L[d.k]) {
@@ -278,7 +480,10 @@
     META.commodities.slice(0, 18).forEach(c => chip($('chipsComm'), c, false, () => toggle(S.comm, c))
       .insertAdjacentHTML('beforeend', ` <span class="n">${META.commodities_n[c]}</span>`));
 
-    document.querySelectorAll('#layerList input').forEach(inp => inp.onchange = () => { S.layers[inp.dataset.layer] = inp.checked; update(); });
+    document.querySelectorAll('#layerList input').forEach(inp => {
+      inp.onchange = () => { S.layers[inp.dataset.layer] = inp.checked; update(); };
+      inp.closest('label').appendChild(infoBtn(inp.dataset.layer));
+    });
 
     segmented('modoToggle', 'modo', v => { S.modo = v; $('hexOpts').hidden = v !== 'hex'; });
     segmented('metricaToggle', 'm', v => { S.metrica = v; resetScale('hex'); resetScale('mun'); });
@@ -595,6 +800,9 @@
     const km = hexKm();
     $('mapTitle').textContent = S.modo === 'hex' ? `${m} por célula de ${km} km` : 'Marcadores — cor pela fonte e tipo de dado';
     $('hexVal').textContent = km === S.hexKm ? `${S.hexKm} km` : `${S.hexKm} km · com o zoom: ${km} km`;
+    $('scaleNote').hidden = S.modo !== 'hex';
+    $('scaleNoteTxt').textContent = `nesta escala, cada hexágono tem ${km} km e o tamanho muda com o zoom. A cor resume o que cai na célula — `
+      + 'não indica a resolução, a escala nem a precisão dos dados (veja a ficha ⓘ de cada camada; em Marcadores, cada dado aparece na posição publicada).';
   }
 
   function renderMun() {

@@ -10,8 +10,9 @@ Reads the scrapers' data directory (default: <repo>/data, override with --dados 
   data/sgb_geologia.json   Geologia do Brasil 1:2.500.000 (litoestratigrafia), loaded by the page on demand
   data/sgb_hidro.json      domínios hidrogeológicos, loaded by the page on demand
 Every layer is columnar or a short list; coordinates are SIRGAS 2000/WGS84 lon/lat rounded to 4 decimals (~11 m).
-Polygons are simplified with Douglas-Peucker; the small layers keep exterior rings only, the two country-wide maps
-keep holes too (the page fills with the even-odd rule). Map sheets without geometry (1:100k, 1:250k, 1:1M) get the
+Polygons are simplified with Douglas-Peucker; the small layers keep exterior rings only. The two country-wide maps
+keep holes too (the page fills with the even-odd rule) and are simplified as a coverage: shared borders are simplified
+once, so neighbouring units still meet without gaps or overlaps (coverage_rings). `--so-fundo` rebuilds only them. Map sheets without geometry (1:100k, 1:250k, 1:1M) get the
 rectangle given by their code in the systematic mapping index (e.g. SI-22-V-A-I). RIGeo metadata
 (rigeo/rigeo_all.jsonl) is joined through the handles cited by each layer (geochemistry, projects, map sheets).
 
@@ -102,6 +103,92 @@ def rings(geom, tol=TOL, holes=False, nd=4, min_part=0):
     return out
 
 
+def coverage_rings(geoms, tol, nd=3):
+    """Simplify a polygon coverage (polygons that tile the map, sharing borders) without opening gaps or overlaps.
+
+    Simplifying each polygon on its own moves the two copies of a shared border differently, which leaves slivers
+    of empty space and of overlap between neighbours. Here, as in TopoJSON, every ring is cut into arcs at the
+    junctions (vertices where the set of neighbours changes), each arc is simplified once in a canonical direction
+    and both polygons get the same simplified arc. Rings with no junction (an island and the hole around it) are
+    cut at their smallest vertex, which both copies share. Nothing is dropped by size: a ring that collapses
+    collapses the same way in its neighbour, so the map stays tiled. Returns one list of rings per geometry
+    (empty if everything collapsed)."""
+    def key(c):  # exact vertex identity, packed in one int (coordinates rounded to 1e-7 degree)
+        return (round((c[0] + 180) * 1e7) << 32) | round((c[1] + 90) * 1e7)
+
+    def xy(k):
+        return [(k >> 32) / 1e7 - 180, (k & 0xFFFFFFFF) / 1e7 - 90]
+
+    polys_of = []  # per geometry: list of polygons, each a list of rings of keys (open: last != first)
+    for g in geoms:
+        polys = [] if not g else g['coordinates'] if g['type'] == 'MultiPolygon' else [g['coordinates']] if g['type'] == 'Polygon' else []
+        out = []
+        for poly in polys:
+            rs = []
+            for ring in poly:
+                r = []
+                for c in ring:
+                    k = key(c)
+                    if not r or r[-1] != k:
+                        r.append(k)
+                if len(r) > 1 and r[0] == r[-1]:
+                    r.pop()
+                if len(r) >= 3:
+                    rs.append(r)
+            if rs:
+                out.append(rs)
+        polys_of.append(out)
+
+    # junctions: a vertex seen with two different neighbour pairs
+    JUNC = -1
+    seen = {}
+    for out in polys_of:
+        for rs in out:
+            for r in rs:
+                n = len(r)
+                for i, k in enumerate(r):
+                    a, b = r[i - 1], r[(i + 1) % n]
+                    pair = (a, b) if a < b else (b, a)
+                    s = seen.get(k)
+                    if s is None:
+                        seen[k] = pair
+                    elif s != JUNC and s != pair:
+                        seen[k] = JUNC
+
+    def simplify_arc(arc):
+        canon = arc if (arc[0], arc[1]) <= (arc[-1], arc[-2]) else arc[::-1]
+        pts = simplify([xy(k) for k in canon], tol)
+        pts = [[round(x, nd), round(y, nd)] for x, y in pts]
+        return pts if canon is arc else pts[::-1]
+
+    result = []
+    for out in polys_of:
+        rings_out = []
+        for rs in out:
+            for j, r in enumerate(rs):
+                cuts = [i for i, k in enumerate(r) if seen[k] == JUNC]
+                if not cuts:
+                    cuts = [r.index(min(r))]
+                r = r[cuts[0]:] + r[:cuts[0]]
+                cuts = [c - cuts[0] for c in cuts] + [len(r)]
+                r = r + [r[0]]
+                ring = []
+                for a, b in zip(cuts, cuts[1:]):
+                    seg = simplify_arc(r[a:b + 1])
+                    ring.extend(seg if not ring else seg[1:])
+                # drop repeated vertices left by the rounding
+                clean = [ring[0]]
+                for c in ring[1:]:
+                    if c != clean[-1]:
+                        clean.append(c)
+                if len(clean) >= 4 and clean[0] == clean[-1]:
+                    rings_out.append(clean)
+                elif j == 0:
+                    break  # exterior collapsed: its holes go too (the neighbour's hole collapsed the same way)
+        result.append(rings_out)
+    return result
+
+
 def stream_features(path):
     """Features of a GeoJSON written by scrapers_sgb (one feature per line), without loading the whole file."""
     with open(path, encoding='utf-8') as fh:
@@ -150,16 +237,63 @@ class Index:
         return self.pos[v]
 
 
+def mapas_fundo(p):
+    """The two country-wide maps (geology 1:2.5M, hydrogeological domains), simplified as coverages so that
+    neighbouring units still meet edge to edge (see coverage_rings)."""
+    extra = {}
+    path = p('geosgb', 'geologia', 'litoestratigrafia_2_5m.geojson')
+    if os.path.exists(path):
+        feats = list(stream_features(path))
+        cat, items = Index(), []
+        for f, g in zip(feats, coverage_rings([f.get('geometry') for f in feats], 0.007, nd=3)):
+            q = f['properties']
+            if g:
+                items.append(dict(t=q.get('NOME') or '', s=q.get('SIGLA') or '', c=cat(q.get('ERA_MAX') or 'Indefinida'),
+                                  e0=q.get('ERA_MIN') or '', i0=q.get('IDADE_MIN'), i1=q.get('IDADE_MAX'),
+                                  li=(q.get('LITOTIPOS') or '')[:140], hi=q.get('HIERARQUIA') or '',
+                                  am=q.get('AMBIENTE_TECTONICO') or '', g=g))
+        extra['sgb_geologia'] = dict(cat_l=cat.items, items=items)
+        del feats
+    path = p('geosgb', 'hidrogeologia', 'dominios_hidrogeologicos.geojson')
+    if os.path.exists(path):
+        feats = list(stream_features(path))
+        cat, items = Index(), []
+        for f, g in zip(feats, coverage_rings([f.get('geometry') for f in feats], 0.012, nd=3)):
+            q = f['properties']
+            if g:
+                items.append(dict(t=q.get('nome_unida') or '', s=q.get('sigla_unid') or '', c=cat(q.get('dom') or 'Indefinido'),
+                                  sd=q.get('subdom') or '', po=q.get('potenc') or '', g=g))
+        extra['sgb_hidro'] = dict(cat_l=cat.items, items=items)
+    return extra
+
+
+def escreve(name, obj):
+    with open(os.path.join(OUT, name + '.json'), 'w', encoding='utf-8') as fh:
+        json.dump(obj, fh, ensure_ascii=False, separators=(',', ':'))
+
+
 def main():
     ap = argparse.ArgumentParser(description=__doc__.split('\n')[0])
     ap.add_argument('--dados', default=os.environ.get('SGB_DATA') or os.path.join(os.path.dirname(HERE), 'data'),
                     help='diretório de saída dos scrapers (com geosgb/, rigeo/, p3mgeo/, pdac/)')
+    ap.add_argument('--so-fundo', action='store_true', help='refaz só os mapas de fundo (geologia 1:2,5M e hidrogeologia)')
     a = ap.parse_args()
     D = os.path.abspath(os.path.expanduser(a.dados))
     if not os.path.isdir(os.path.join(D, 'geosgb')):
         sys.exit(f'não achei {D}/geosgb — rode os scrapers ou passe --dados')
     p = lambda *x: os.path.join(D, *x)
     os.makedirs(OUT, exist_ok=True)
+    if a.so_fundo:  # rebuild only the two background maps and their counts in sgb.json
+        extra = mapas_fundo(p)
+        for name, obj in extra.items():
+            escreve(name, obj)
+        sgb = json.load(open(os.path.join(OUT, 'sgb.json'), encoding='utf-8'))
+        for k, name in (('geol', 'sgb_geologia'), ('hidro', 'sgb_hidro')):
+            if name in extra:
+                sgb['n'][k] = len(extra[name]['items'])
+        escreve('sgb', sgb)
+        print(json.dumps({k: len(v['items']) for k, v in extra.items()}))
+        return
 
     # RIGeo metadata, keyed by handle
     rigeo = {}
@@ -413,29 +547,7 @@ def main():
     G.update(cl_l=cls.items, pj_l=[pinfo[i] for i in range(len(prj.items))])
 
     # ---- country-wide maps in their own files (the page loads them only when the layer is turned on)
-    extra = {}
-    path = p('geosgb', 'geologia', 'litoestratigrafia_2_5m.geojson')
-    if os.path.exists(path):
-        cat, items = Index(), []
-        for f in stream_features(path):
-            q = f['properties']
-            g = rings(f.get('geometry'), 0.007, holes=True, nd=3, min_part=0.02)
-            if g:
-                items.append(dict(t=q.get('NOME') or '', s=q.get('SIGLA') or '', c=cat(q.get('ERA_MAX') or 'Indefinida'),
-                                  e0=q.get('ERA_MIN') or '', i0=q.get('IDADE_MIN'), i1=q.get('IDADE_MAX'),
-                                  li=(q.get('LITOTIPOS') or '')[:140], hi=q.get('HIERARQUIA') or '',
-                                  am=q.get('AMBIENTE_TECTONICO') or '', g=g))
-        extra['sgb_geologia'] = dict(cat_l=cat.items, items=items)
-    path = p('geosgb', 'hidrogeologia', 'dominios_hidrogeologicos.geojson')
-    if os.path.exists(path):
-        cat, items = Index(), []
-        for f in stream_features(path):
-            q = f['properties']
-            g = rings(f.get('geometry'), 0.012, holes=True, nd=3, min_part=0.05)
-            if g:
-                items.append(dict(t=q.get('nome_unida') or '', s=q.get('sigla_unid') or '', c=cat(q.get('dom') or 'Indefinido'),
-                                  sd=q.get('subdom') or '', po=q.get('potenc') or '', g=g))
-        extra['sgb_hidro'] = dict(cat_l=cat.items, items=items)
+    extra = mapas_fundo(p)
 
     n = {k: (len(v['x']) if isinstance(v, dict) else len(v)) for k, v in L.items()}
     n['geoq'] = len(G['x'])
@@ -451,8 +563,7 @@ def main():
         if 'bdtd' in prev:
             sgb['bdtd'] = prev['bdtd']; n['teses'] = prev.get('n', {}).get('teses', 0)
     for name, obj in [('sgb', sgb), ('sgb_geoquimica', G)] + list(extra.items()):
-        with open(os.path.join(OUT, name + '.json'), 'w', encoding='utf-8') as fh:
-            json.dump(obj, fh, ensure_ascii=False, separators=(',', ':'))
+        escreve(name, obj)
     print(json.dumps(dict(n=n, docs_rigeo=len(docs), commodities=len(comm.items)), ensure_ascii=False))
 
 

@@ -19,6 +19,7 @@
     </div>
     <div class="topbar-meta">
       <span class="mono" id="metaFonte">fonte: SEDAR+ · classe A</span>
+      <button class="about-btn" id="sobreBtn">Sobre a plataforma</button>
       <button class="theme-btn" id="themeBtn" title="alternar tema">◐</button>
     </div>
   </header>
@@ -27,6 +28,7 @@
     <aside class="controls">
       <div class="control-group">
         <span class="control-label">Relatórios técnicos NI 43-101 · SEDAR+</span>
+        <p class="sub-note">ⓘ ao lado de cada camada: fonte, data, filtros, tratamentos e limitações.</p>
         <div class="layer-list" id="layerList">
           <label class="layer-item"><input type="checkbox" data-layer="pontos" checked>
             <span><b><span class="src sedar">SEDAR+</span>Pontos de campo</b><small>furos, amostras, depósitos e centros de projeto citados nos relatórios</small></span></label>
@@ -68,7 +70,7 @@
           <button data-modo="marcadores">Marcadores</button>
         </div>
         <div id="hexOpts">
-          <div class="slider-head"><span class="sub-note">tamanho da célula (Brasil inteiro; diminui com o zoom)</span><span class="slider-value mono" id="hexVal">50 km</span></div>
+          <div class="slider-head"><span class="sub-note">tamanho da célula no Brasil inteiro (muda com o zoom)</span><span class="slider-value mono" id="hexVal">50 km</span></div>
           <input type="range" id="hexSize" min="10" max="150" step="5" value="50">
         </div>
       </div>
@@ -161,6 +163,7 @@
           <span class="toolbar-title" id="mapTitle">Relatórios SEDAR+ distintos por célula</span>
           <div class="seg-mini"><button id="zoomReset">ver Brasil</button></div>
         </div>
+        <div class="scale-note" id="scaleNote" role="note"><b>Célula dinâmica:</b> <span id="scaleNoteTxt"></span></div>
         <div class="map-wrap" id="mapWrap">
           <svg id="map" role="img" aria-label="Mapa do Brasil com densidade de informação"></svg>
           <div class="map-tooltip" id="tooltip" hidden></div>
@@ -198,6 +201,7 @@
       </section>
 
       <footer class="foot">
+        <b>Esta plataforma agrega e visualiza dados de terceiros.</b> A integridade, a precisão e a adequação de cada dado são de responsabilidade dos seus autores e fontes originais (SEDAR+ e emissores, SGB/CPRM, ANM, IBGE, BDTD/IBICT e instituições de ensino). <a href="#" id="sobreLink">Sobre a plataforma</a><br>
         Fonte: relatórios NI 43-101 (SEDAR+) de projetos no Brasil, lidos integralmente por modelo de linguagem; coordenadas convertidas para SIRGAS 2000.
         Processos: SIGMINE/ANM (só ativos). Municípios: IBGE 2024. Um projeto pode ter centenas de furos — use "SEDAR+ diluído" ou "Relatórios SEDAR+" para não deixar projetos muito sondados dominarem o mapa.
         Detalhes em <span class="mono">sedar_ni43101/geo_brasil/README.md</span>.<br>
@@ -207,6 +211,54 @@
     </main>
   </div>
 </div>
+<dialog class="modal" id="sobre" aria-labelledby="sobreTitulo">
+  <div class="modal-body">
+    <h2 id="sobreTitulo">Sobre a plataforma</h2>
+    <p class="modal-lead">O Conhecimento do Subsolo mostra, num mapa do Brasil, <b>onde já existe informação técnica sobre o subsolo e de qual documento ou base ela vem</b>. Serve para localizar estudos, levantamentos e dados de campo e chegar ao documento original. Não produz dado geológico novo e não substitui a consulta às fontes.</p>
+
+    <h3>Agregador e visualizador de dados</h3>
+    <p>A plataforma reúne, organiza e exibe dados publicados por terceiros. <b>A integridade, a precisão e a adequação de cada informação são de responsabilidade dos seus autores, produtores ou fontes originais</b>, listados abaixo. A plataforma responde pela forma como os dados foram selecionados, tratados e exibidos — critérios descritos na ficha de cada camada (botão ⓘ no painel à esquerda) — e adota verificações de qualidade, mas não valida o conteúdo técnico dos documentos.</p>
+
+    <h3>Fontes e responsáveis</h3>
+    <table class="modal-table">
+      <thead><tr><th>Fonte</th><th>Responsável pelo dado</th><th>Coleta / atualização</th></tr></thead>
+      <tbody id="sobreFontes"></tbody>
+    </table>
+
+    <h3>Como as camadas foram feitas</h3>
+    <p>Cada camada tem uma ficha (ⓘ ao lado do nome) com a fonte original e a data, os critérios de seleção e filtros, os tratamentos aplicados (conversão de coordenadas, simplificação de polígonos, agregação, exclusões) e as limitações conhecidas. A metodologia completa está na <a href="conhecimento_subsolo.pdf" target="_blank" rel="noopener">nota sobre a ferramenta (PDF)</a>.</p>
+
+    <h3>Escala de visualização: a célula é dinâmica</h3>
+    <p>No modo <b>Heatmap</b>, os dados são somados em hexágonos cujo tamanho <b>muda com o zoom</b>: no Brasil inteiro a célula tem o tamanho escolhido no painel (50 km por padrão) e fica menor ao aproximar, até 5 km. O tamanho atual aparece acima do mapa. A célula é só uma forma de resumir o que cai naquela área: <b>ela não indica a resolução, a escala nem a precisão de nenhum dado</b>. Uma célula escura numa área grande pode vir de um único ponto; a mesma informação pode mudar de cor ao mudar o zoom. Para ver os dados como foram publicados, use o modo <b>Marcadores</b> e confira a precisão na ficha da camada.</p>
+
+    <h3>Limitações e como interpretar</h3>
+    <ul>
+      <li>Ausência de cor não é ausência de conhecimento: significa só que nenhuma das bases incluídas tem dado ali.</li>
+      <li>As camadas têm escalas e precisões diferentes: um furo com coordenada informada, uma tese posicionada no centro de um município e uma folha de 1:1.000.000 não são comparáveis ponto a ponto.</li>
+      <li>Os relatórios NI 43-101 foram lidos por modelo de linguagem; coordenadas e atributos extraídos podem conter erros. Confira sempre na página citada do relatório.</li>
+      <li>As teses não têm coordenada na BDTD; sua posição é estimada e acompanhada de um nível de confiança.</li>
+      <li>Polígonos foram simplificados para exibição na web. Para análise espacial, use os arquivos originais das fontes.</li>
+    </ul>
+
+    <h3>Contato</h3>
+    <p>Dúvidas, sugestões e inconsistências encontradas: <span id="sobreContato"></span>. Ao relatar um problema, informe a camada, o local (ou o registro) e o que está diferente da fonte original.</p>
+    <p class="sub-note">Desenvolvido por FGV EMAp e Green AI Lab (GAIA).</p>
+  </div>
+  <div class="modal-foot">
+    <span class="sub-note" id="sobreNota">Esta janela volta a qualquer momento pelo botão “Sobre a plataforma”, no topo.</span>
+    <button class="btn-primary" id="sobreOk">Li e estou ciente</button>
+  </div>
+</dialog>
+
+<dialog class="modal modal-sm" id="ficha" aria-labelledby="fichaTitulo">
+  <div class="modal-body">
+    <p class="modal-kicker" id="fichaFonte"></p>
+    <h2 id="fichaTitulo"></h2>
+    <dl class="ficha" id="fichaCampos"></dl>
+  </div>
+  <div class="modal-foot"><span class="sub-note">A plataforma só agrega e exibe: a responsabilidade pelo dado é da fonte original.</span><button class="btn-primary" id="fichaOk">Fechar</button></div>
+</dialog>
+
 <script src="https://cdnjs.cloudflare.com/ajax/libs/d3/7.9.0/d3.min.js"></script>
 <script src="https://cdnjs.cloudflare.com/ajax/libs/topojson/3.0.2/topojson.min.js"></script>
 <script src="js/app.js"></script>
